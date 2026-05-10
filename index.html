@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LIVE · Stream Studio</title>
+
+<!-- Agora RTC v4 -->
+<script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.20.0.js"></script>
+<!-- Agora RTM v2 -->
+<script src="https://download.agora.io/rtm/release/agora-rtm-sdk-2.2.1.js"></script>
+
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500&display=swap');
+
+  :root {
+    --bg:       #0a0a0c;
+    --surface:  #111116;
+    --surface2: #18181f;
+    --border:   rgba(255,255,255,0.07);
+    --red:      #ff2d55;
+    --green:    #00e676;
+    --amber:    #ffab00;
+    --blue:     #2979ff;
+    --text:     #e8e8f0;
+    --muted:    #6b6b80;
+    --radius:   10px;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    grid-template-columns: 1fr 340px;
+    grid-template-areas:
+      "header  header"
+      "stage   chat"
+      "controls chat";
+    gap: 0;
+    overflow: hidden;
+    height: 100vh;
+  }
+
+  /* ── HEADER ─────────────────────────────────── */
+  header {
+    grid-area: header;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    height: 56px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: relative;
+    z-index: 10;
+  }
+
+  .logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 26px;
+    letter-spacing: 3px;
+    color: var(--red);
+    user-select: none;
+  }
+  .logo span { color: var(--text); }
+
+  .live-pill {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(255,45,85,0.12);
+    border: 1px solid rgba(255,45,85,0.3);
+    border-radius: 20px;
+    padding: 4px 12px 4px 9px;
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    color: var(--red);
+    opacity: 0;
+    transition: opacity .4s;
+  }
+  .live-pill.active { opacity: 1; }
+  .live-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--red);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%,100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: .4; transform: scale(.7); }
+  }
+
+  .viewer-count {
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .viewer-count svg { opacity: .5; }
+
+  /* ── STAGE ─────────────────────────────────── */
+  #stage {
+    grid-area: stage;
+    background: #06060a;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* grid lines texture */
+  #stage::before {
+    content: '';
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,.015) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.015) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+  }
+
+  .empty-stage {
+    text-align: center;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .empty-stage .icon {
+    font-size: 56px;
+    margin-bottom: 16px;
+    opacity: .15;
+    display: block;
+  }
+  .empty-stage p {
+    font-size: 13px;
+    color: var(--muted);
+    letter-spacing: .5px;
+  }
+
+  /* Host video tile */
+  #host-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: #06060a;
+    display: none;
+  }
+  #host-video.active { display: block; }
+
+  /* Host label */
+  .host-badge {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    background: rgba(10,10,12,.75);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-family: 'DM Mono', monospace;
+    letter-spacing: 1px;
+    color: var(--text);
+    display: none;
+    align-items: center;
+    gap: 8px;
+    z-index: 5;
+  }
+  .host-badge.visible { display: flex; }
+  .host-badge-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--green);
+  }
+
+  /* Co-host audio indicator */
+  #cohost-list {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 5;
+  }
+  .cohost-chip {
+    background: rgba(10,10,12,.75);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-size: 11px;
+    font-family: 'DM Mono', monospace;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    animation: slideIn .3s ease;
+  }
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+  .mic-wave {
+    display: flex;
+    gap: 2px;
+    align-items: flex-end;
+    height: 14px;
+  }
+  .mic-wave span {
+    width: 2px;
+    background: var(--green);
+    border-radius: 2px;
+    animation: wave 0.8s ease-in-out infinite;
+  }
+  .mic-wave span:nth-child(1) { height: 6px;  animation-delay: 0s; }
+  .mic-wave span:nth-child(2) { height: 12px; animation-delay: .15s; }
+  .mic-wave span:nth-child(3) { height: 8px;  animation-delay: .3s; }
+  @keyframes wave {
+    0%,100% { transform: scaleY(1); }
+    50%      { transform: scaleY(.3); }
+  }
+
+  /* ── CONTROLS ──────────────────────────────── */
+  #controls {
+    grid-area: controls;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-radius: var(--radius);
+    border: none;
+    cursor: pointer;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: .3px;
+    transition: all .18s ease;
+    white-space: nowrap;
+  }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--red);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { background: #ff5070; transform: translateY(-1px); box-shadow: 0 4px 14px rgba(255,45,85,.35); }
+
+  .btn-secondary {
+    background: var(--surface2);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-secondary:hover:not(:disabled) { background: #22222c; border-color: rgba(255,255,255,.15); transform: translateY(-1px); }
+
+  .btn-green {
+    background: rgba(0,230,118,.12);
+    color: var(--green);
+    border: 1px solid rgba(0,230,118,.25);
+  }
+  .btn-green:hover:not(:disabled) { background: rgba(0,230,118,.2); transform: translateY(-1px); }
+  .btn-green.active {
+    background: var(--green);
+    color: #000;
+  }
+
+  .btn-danger {
+    background: rgba(255,45,85,.12);
+    color: var(--red);
+    border: 1px solid rgba(255,45,85,.25);
+  }
+  .btn-danger:hover:not(:disabled) { background: rgba(255,45,85,.2); transform: translateY(-1px); }
+
+  .btn-blue {
+    background: rgba(41,121,255,.12);
+    color: var(--blue);
+    border: 1px solid rgba(41,121,255,.25);
+  }
+  .btn-blue:hover:not(:disabled) { background: rgba(41,121,255,.2); transform: translateY(-1px); }
+
+  .spacer { flex: 1; }
+
+  .status-text {
+    font-size: 12px;
+    font-family: 'DM Mono', monospace;
+    color: var(--muted);
+    padding: 0 6px;
+  }
+  .status-text.ok  { color: var(--green); }
+  .status-text.err { color: var(--red); }
+
+  /* ── CHAT PANEL ────────────────────────────── */
+  #chat-panel {
+    grid-area: chat;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .chat-header {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    font-family: 'DM Mono', monospace;
+    letter-spacing: 1.5px;
+    color: var(--muted);
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .chat-header-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--green);
+    opacity: 0;
+    transition: opacity .4s;
+  }
+  .chat-header-dot.on { opacity: 1; }
+
+  #chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    scroll-behavior: smooth;
+  }
+
+  #chat-messages::-webkit-scrollbar { width: 4px; }
+  #chat-messages::-webkit-scrollbar-track { background: transparent; }
+  #chat-messages::-webkit-scrollbar-thumb { background: rgba(255,255,255,.1); border-radius: 4px; }
+
+  .msg {
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1.5;
+    animation: msgIn .2s ease;
+    word-break: break-word;
+  }
+  @keyframes msgIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .msg:hover { background: rgba(255,255,255,.03); }
+
+  .msg-name {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    margin-bottom: 2px;
+  }
+  .msg-name.host  { color: var(--red); }
+  .msg-name.me    { color: var(--blue); }
+  .msg-name.guest { color: var(--amber); }
+
+  .msg-text { color: var(--text); }
+
+  .chat-system {
+    text-align: center;
+    font-size: 11px;
+    font-family: 'DM Mono', monospace;
+    color: var(--muted);
+    padding: 6px;
+    letter-spacing: .5px;
+  }
+
+  .chat-composer {
+    display: flex;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    background: var(--surface2);
+  }
+
+  #chat-input {
+    flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    padding: 9px 13px;
+    outline: none;
+    transition: border-color .2s;
+  }
+  #chat-input::placeholder { color: var(--muted); }
+  #chat-input:focus { border-color: rgba(41,121,255,.5); }
+  #chat-input:disabled { opacity: .35; cursor: not-allowed; }
+
+  #send-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    border: none;
+    background: var(--blue);
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all .18s;
+  }
+  #send-btn:hover:not(:disabled) { background: #4d8fff; transform: translateY(-1px); }
+  #send-btn:disabled { opacity: .35; cursor: not-allowed; }
+
+  /* ── NOTIFICATION TOAST ────────────────────── */
+  #toast {
+    position: fixed;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    pointer-events: none;
+    opacity: 0;
+    transition: all .3s ease;
+    z-index: 100;
+    white-space: nowrap;
+  }
+  #toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  #toast.err { border-color: rgba(255,45,85,.4); color: var(--red); }
+  #toast.ok  { border-color: rgba(0,230,118,.4); color: var(--green); }
+
+  /* ── RESPONSIVE ────────────────────────────── */
+  @media (max-width: 700px) {
+    body {
+      grid-template-rows: auto 1fr 200px auto;
+      grid-template-columns: 1fr;
+      grid-template-areas:
+        "header"
+        "stage"
+        "chat"
+        "controls";
+    }
+    #chat-panel { border-left: none; border-top: 1px solid var(--border); }
+    .btn { padding: 9px 13px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo">LIVE<span>·CAST</span></div>
+  <div class="live-pill" id="live-pill">
+    <div class="live-dot"></div>
+    LIVE
+  </div>
+  <div class="viewer-count">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+      <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+    </svg>
+    <span id="viewer-count">0 watching</span>
+  </div>
+</header>
+
+<!-- ── STAGE ── -->
+<main id="stage">
+  <div class="empty-stage" id="empty-msg">
+    <span class="icon">📡</span>
+    <p>Waiting for the host to go live…</p>
+  </div>
+  <div id="host-video"></div>
+  <div class="host-badge" id="host-badge">
+    <div class="host-badge-dot"></div>
+    HOST
+  </div>
+  <div id="cohost-list"></div>
+</main>
+
+<!-- ── CONTROLS ── -->
+<div id="controls">
+  <button class="btn btn-primary" id="btn-host">
+    <svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M15 10l4.553-2.276A1 1 0 0121 8.723v6.554a1 1 0 01-1.447.894L15 14v-4zM3 8a2 2 0 012-2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg>
+    Join as Host
+  </button>
+  <button class="btn btn-secondary" id="btn-audience">
+    <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+    Join as Audience
+  </button>
+  <button class="btn btn-green" id="btn-mic" disabled>
+    <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" id="mic-icon"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+    Toggle Mic
+  </button>
+  <button class="btn btn-danger" id="btn-leave" disabled>
+    <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+    Leave
+  </button>
+  <div class="spacer"></div>
+  <span class="status-text" id="status-text">Not connected</span>
+</div>
+
+<!-- ── CHAT PANEL ── -->
+<aside id="chat-panel">
+  <div class="chat-header">
+    <div class="chat-header-dot" id="chat-dot"></div>
+    Live Chat
+  </div>
+  <div id="chat-messages">
+    <div class="chat-system">Chat will appear here once you join</div>
+  </div>
+  <div class="chat-composer">
+    <input id="chat-input" type="text" placeholder="Say something…" maxlength="200" disabled />
+    <button id="send-btn" disabled>
+      <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+        <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+      </svg>
+    </button>
+  </div>
+</aside>
+
+<div id="toast"></div>
+
+<script>
+/* ═══════════════════════════════════════════════════════
+   CONFIGURATION
+═══════════════════════════════════════════════════════ */
+const APP_ID  = "7f428b5789a2442e8e2d137338819598";
+const CHANNEL = "liveapp";
+const TOKEN   = "007eJxTYJhquMgga7/Bhon7Qwu/W7qn9E85kqUVbsRisSRpvrLVJzkFBvM0EyOLJFNzC8tEIxMTo1SLVKMUQ2NzY2MLC0NLU0sLE/5/mQ2BjAxzPj5lYIRCEJ+dwSezLDWxoICBAQAGhB6B";
+
+/* ═══════════════════════════════════════════════════════
+   STATE
+═══════════════════════════════════════════════════════ */
+let rtcClient     = null;
+let rtmClient     = null;
+let rtmChannel    = null;
+let localAudioTrack = null;
+let localVideoTrack = null;
+let myRole        = null;       // "host" | "audience"
+let isMicOn       = false;      // co-host mic state
+let myUID         = null;
+let myRTMId       = null;
+let cohostUIDs    = new Set();  // uids with audio-only broadcasting
+
+/* ═══════════════════════════════════════════════════════
+   UI REFS
+═══════════════════════════════════════════════════════ */
+const $btnHost     = document.getElementById("btn-host");
+const $btnAudience = document.getElementById("btn-audience");
+const $btnMic      = document.getElementById("btn-mic");
+const $btnLeave    = document.getElementById("btn-leave");
+const $status      = document.getElementById("status-text");
+const $livePill    = document.getElementById("live-pill");
+const $hostBadge   = document.getElementById("host-badge");
+const $hostVideo   = document.getElementById("host-video");
+const $emptyMsg    = document.getElementById("empty-msg");
+const $cohostList  = document.getElementById("cohost-list");
+const $chatInput   = document.getElementById("chat-input");
+const $sendBtn     = document.getElementById("send-btn");
+const $messages    = document.getElementById("chat-messages");
+const $chatDot     = document.getElementById("chat-dot");
+const $viewerCount = document.getElementById("viewer-count");
+
+/* ═══════════════════════════════════════════════════════
+   TOAST
+═══════════════════════════════════════════════════════ */
+let toastTimer = null;
+function toast(msg, type = "") {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = "show" + (type ? ` ${type}` : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ""; }, 3000);
+}
+
+/* ═══════════════════════════════════════════════════════
+   HELPER: GENERATE RANDOM ID
+═══════════════════════════════════════════════════════ */
+function randId() {
+  return "user_" + Math.floor(Math.random() * 1e6);
+}
+
+/* ═══════════════════════════════════════════════════════
+   CHAT HELPERS
+═══════════════════════════════════════════════════════ */
+function addSystemMsg(text) {
+  const el = document.createElement("div");
+  el.className = "chat-system";
+  el.textContent = text;
+  $messages.appendChild(el);
+  $messages.scrollTop = $messages.scrollHeight;
+}
+
+function addChatMsg(name, text, kind = "guest") {
+  // Clear placeholder if first real message
+  if ($messages.querySelector(".chat-system:first-child")) {
+    const first = $messages.querySelector(".chat-system:first-child");
+    if (first.textContent.includes("will appear")) first.remove();
+  }
+  const el = document.createElement("div");
+  el.className = "msg";
+  el.innerHTML = `<div class="msg-name ${kind}">${escHtml(name)}</div>
+                  <div class="msg-text">${escHtml(text)}</div>`;
+  $messages.appendChild(el);
+  $messages.scrollTop = $messages.scrollHeight;
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+/* ═══════════════════════════════════════════════════════
+   COHOST CHIP UI
+═══════════════════════════════════════════════════════ */
+function addCohostChip(uid) {
+  if (document.getElementById("chip_" + uid)) return;
+  const chip = document.createElement("div");
+  chip.className = "cohost-chip";
+  chip.id = "chip_" + uid;
+  chip.innerHTML = `
+    <div class="mic-wave">
+      <span></span><span></span><span></span>
+    </div>
+    <span style="font-size:11px;color:var(--muted)">co-host · ${uid}</span>`;
+  $cohostList.appendChild(chip);
+}
+function removeCohostChip(uid) {
+  const el = document.getElementById("chip_" + uid);
+  if (el) el.remove();
+}
+
+/* ═══════════════════════════════════════════════════════
+   STATUS
+═══════════════════════════════════════════════════════ */
+function setStatus(text, cls = "") {
+  $status.textContent = text;
+  $status.className = "status-text" + (cls ? ` ${cls}` : "");
+}
+
+/* ═══════════════════════════════════════════════════════
+   JOIN AS HOST
+═══════════════════════════════════════════════════════ */
+async function joinAsHost() {
+  try {
+    setStatus("Connecting…");
+    $btnHost.disabled = true;
+    $btnAudience.disabled = true;
+    myRole = "host";
+    myUID  = Math.floor(Math.random() * 1e6);
+    myRTMId = "host_" + myUID;
+
+    /* ── RTC ── */
+    rtcClient = AgoraRTC.createClient({ mode: "live", codec: "vp8" });
+    await rtcClient.setClientRole("host");
+    _registerRTCEvents();
+
+    await rtcClient.join(APP_ID, CHANNEL, TOKEN, myUID);
+
+    localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+    localVideoTrack = await AgoraRTC.createCameraVideoTrack();
+    await rtcClient.publish([localAudioTrack, localVideoTrack]);
+
+    // Show local video in stage
+    localVideoTrack.play("host-video");
+    $hostVideo.style.display = "block";
+    $hostVideo.classList.add("active");
+    $emptyMsg.style.display  = "none";
+    $hostBadge.classList.add("visible");
+    $livePill.classList.add("active");
+
+    /* ── RTM ── */
+    await joinRTM();
+
+    $btnLeave.disabled = false;
+    $btnMic.disabled   = true; // host always has mic; toggle not needed
+    setStatus("🔴 Live as Host", "ok");
+    toast("You're live!", "ok");
+    addSystemMsg("You joined as HOST");
+  } catch (e) {
+    console.error(e);
+    setStatus("Error: " + e.message, "err");
+    toast(e.message, "err");
+    await cleanUp();
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   JOIN AS AUDIENCE
+═══════════════════════════════════════════════════════ */
+async function joinAsAudience() {
+  try {
+    setStatus("Connecting…");
+    $btnHost.disabled = true;
+    $btnAudience.disabled = true;
+    myRole = "audience";
+    myUID  = Math.floor(Math.random() * 1e6);
+    myRTMId = "viewer_" + myUID;
+
+    /* ── RTC ── */
+    rtcClient = AgoraRTC.createClient({ mode: "live", codec: "vp8" });
+    await rtcClient.setClientRole("audience", { level: 1 });
+    _registerRTCEvents();
+
+    await rtcClient.join(APP_ID, CHANNEL, TOKEN, myUID);
+
+    /* ── RTM ── */
+    await joinRTM();
+
+    $btnLeave.disabled = false;
+    $btnMic.disabled   = false;
+    setStatus("👁 Watching Live", "ok");
+    toast("Joined as audience", "ok");
+    addSystemMsg("You joined as AUDIENCE — click 'Toggle Mic' to co-host audio");
+  } catch (e) {
+    console.error(e);
+    setStatus("Error: " + e.message, "err");
+    toast(e.message, "err");
+    await cleanUp();
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   RTC EVENTS
+═══════════════════════════════════════════════════════ */
+function _registerRTCEvents() {
+  /* Remote user published */
+  rtcClient.on("user-published", async (user, mediaType) => {
+    await rtcClient.subscribe(user, mediaType);
+
+    if (mediaType === "video") {
+      // This is the host video
+      $emptyMsg.style.display = "none";
+      user.videoTrack.play("host-video");
+      $hostVideo.classList.add("active");
+      $hostBadge.classList.add("visible");
+      $livePill.classList.add("active");
+      addSystemMsg("Host went live");
+    }
+
+    if (mediaType === "audio") {
+      user.audioTrack.play();
+      // If not video (host), treat as co-host
+      if (!user.videoTrack) {
+        cohostUIDs.add(user.uid);
+        addCohostChip(user.uid);
+        addSystemMsg(`Co-host ${user.uid} joined audio`);
+      }
+    }
+  });
+
+  /* Remote user unpublished */
+  rtcClient.on("user-unpublished", (user, mediaType) => {
+    if (mediaType === "video") {
+      $hostVideo.classList.remove("active");
+      $hostBadge.classList.remove("visible");
+      $livePill.classList.remove("active");
+      $emptyMsg.style.display = "block";
+      addSystemMsg("Host stopped streaming");
+    }
+    if (mediaType === "audio" && cohostUIDs.has(user.uid)) {
+      cohostUIDs.delete(user.uid);
+      removeCohostChip(user.uid);
+    }
+  });
+
+  /* Remote user left */
+  rtcClient.on("user-left", (user) => {
+    if (cohostUIDs.has(user.uid)) {
+      cohostUIDs.delete(user.uid);
+      removeCohostChip(user.uid);
+    }
+  });
+}
+
+/* ═══════════════════════════════════════════════════════
+   TOGGLE MIC (CO-HOST)
+   Audience member switches role to broadcaster (audio only)
+   then publishes / unpublishes their mic.
+═══════════════════════════════════════════════════════ */
+async function toggleMic() {
+  if (myRole !== "audience") return;
+
+  try {
+    if (!isMicOn) {
+      /* Switch to broadcaster role, publish audio */
+      await rtcClient.setClientRole("host");
+      localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+      await rtcClient.publish([localAudioTrack]);
+
+      isMicOn = true;
+      $btnMic.classList.add("active");
+      $btnMic.querySelector("svg").style.stroke = "#000";
+      addCohostChip(myUID);
+      cohostUIDs.add(myUID);
+
+      // notify via RTM
+      sendRTMMessage(JSON.stringify({ type: "cohost_on", uid: myUID }));
+      setStatus("🎙 Co-hosting (mic on)", "ok");
+      toast("Mic ON — you're co-hosting!", "ok");
+    } else {
+      /* Unpublish and fall back to audience */
+      await rtcClient.unpublish([localAudioTrack]);
+      localAudioTrack.close();
+      localAudioTrack = null;
+      await rtcClient.setClientRole("audience", { level: 1 });
+
+      isMicOn = false;
+      $btnMic.classList.remove("active");
+      $btnMic.querySelector("svg").style.stroke = "";
+      removeCohostChip(myUID);
+      cohostUIDs.delete(myUID);
+
+      sendRTMMessage(JSON.stringify({ type: "cohost_off", uid: myUID }));
+      setStatus("👁 Watching Live", "ok");
+      toast("Mic OFF", "");
+    }
+  } catch (e) {
+    console.error(e);
+    toast("Mic error: " + e.message, "err");
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   RTM — CHAT
+═══════════════════════════════════════════════════════ */
+async function joinRTM() {
+  // RTM v2 uses AgoraRTM global
+  const { RTM } = AgoraRTM;
+  rtmClient = new RTM(APP_ID, myRTMId, { logLevel: "error" });
+
+  rtmClient.addEventListener("message", (event) => {
+    handleRTMMessage(event.message, event.publisher);
+  });
+
+  await rtmClient.login({ token: TOKEN });
+  rtmChannel = await rtmClient.subscribe(CHANNEL);
+
+  // Enable chat UI
+  $chatInput.disabled = false;
+  $sendBtn.disabled   = false;
+  $chatDot.classList.add("on");
+  addSystemMsg("Chat connected ✓");
+}
+
+function handleRTMMessage(rawMsg, senderId) {
+  try {
+    // try JSON (system messages)
+    const parsed = JSON.parse(rawMsg);
+    if (parsed.type === "cohost_on") {
+      addSystemMsg(`${senderId} enabled co-host mic`);
+      return;
+    }
+    if (parsed.type === "cohost_off") {
+      addSystemMsg(`${senderId} muted co-host mic`);
+      return;
+    }
+    // fall through to text
+    displayChatMsg(senderId, JSON.stringify(parsed));
+  } catch {
+    // Plain text chat
+    displayChatMsg(senderId, rawMsg);
+  }
+}
+
+function displayChatMsg(senderId, text) {
+  const isHost = senderId.startsWith("host_");
+  const kind   = isHost ? "host" : "guest";
+  const label  = isHost ? "🔴 Host" : senderId;
+  addChatMsg(label, text, kind);
+}
+
+function sendRTMMessage(text) {
+  if (!rtmClient || !rtmChannel) return;
+  rtmClient.publish(CHANNEL, text).catch(console.error);
+}
+
+async function sendChat() {
+  const text = $chatInput.value.trim();
+  if (!text || !rtmClient) return;
+  $chatInput.value = "";
+
+  const isHost = myRole === "host";
+  const kind   = isHost ? "host" : "me";
+  const label  = isHost ? "🔴 You (Host)" : "You";
+  addChatMsg(label, text, kind);
+
+  sendRTMMessage(text);
+}
+
+/* ═══════════════════════════════════════════════════════
+   LEAVE / CLEANUP
+═══════════════════════════════════════════════════════ */
+async function leaveChannel() {
+  await cleanUp();
+  setStatus("Not connected");
+  toast("Left the channel");
+  addSystemMsg("You left the channel");
+
+  $livePill.classList.remove("active");
+  $hostBadge.classList.remove("visible");
+  $hostVideo.classList.remove("active");
+  $emptyMsg.style.display  = "block";
+  $cohostList.innerHTML    = "";
+  cohostUIDs.clear();
+
+  $btnHost.disabled     = false;
+  $btnAudience.disabled = false;
+  $btnLeave.disabled    = true;
+  $btnMic.disabled      = true;
+  $chatInput.disabled   = true;
+  $sendBtn.disabled     = true;
+  $chatDot.classList.remove("on");
+  $btnMic.classList.remove("active");
+  isMicOn = false;
+  myRole  = null;
+}
+
+async function cleanUp() {
+  try { if (localAudioTrack) { localAudioTrack.close(); localAudioTrack = null; } } catch {}
+  try { if (localVideoTrack) { localVideoTrack.close(); localVideoTrack = null; } } catch {}
+  try { if (rtcClient)       { await rtcClient.leave(); rtcClient = null; }       } catch {}
+  try { if (rtmClient)       { await rtmClient.logout(); rtmClient = null; rtmChannel = null; } } catch {}
+}
+
+/* ═══════════════════════════════════════════════════════
+   VIEWER COUNT (RTM presence - approximate)
+   Poll channel metadata every 10s
+═══════════════════════════════════════════════════════ */
+setInterval(() => {
+  if (!rtcClient) return;
+  const n = rtcClient.remoteUsers.length + (myRole ? 1 : 0);
+  $viewerCount.textContent = n + (n === 1 ? " watching" : " watching");
+}, 2000);
+
+/* ═══════════════════════════════════════════════════════
+   EVENT LISTENERS
+═══════════════════════════════════════════════════════ */
+$btnHost.addEventListener("click", joinAsHost);
+$btnAudience.addEventListener("click", joinAsAudience);
+$btnMic.addEventListener("click", toggleMic);
+$btnLeave.addEventListener("click", leaveChannel);
+
+$sendBtn.addEventListener("click", sendChat);
+$chatInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+});
+</script>
+</body>
+</html>
